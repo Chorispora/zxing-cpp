@@ -118,10 +118,13 @@ auto read_barcodes_impl(nb::object _image, const BarcodeFormats* formats, bool t
 	nb::ndarray<nb::ro> arr;
 	ImageFormat imgfmt = ImageFormat::None;
 	try {
-		if (nb::hasattr(_image, "__array_interface__")) {
+		// Pillow exports all pixels when reading this property, even for a hasattr check.
+		auto arrayInterface = nb::steal<nb::object>(PyObject_GetAttrString(_image.ptr(), "__array_interface__"));
+		if (!arrayInterface.is_valid())
+			PyErr_Clear(); // Keep the same fallback to Qt or the buffer protocol as hasattr.
+		if (arrayInterface.is_valid()) {
 			if (Contains(_type.c_str(), "PIL.")) {
 				// TODO: make sure we don't leak memory (anymore), see https://github.com/zxing-cpp/zxing-cpp/discussions/762
-				// TODO: make sure we don't make unnecessary copies of the data, see https://uploadcare.com/blog/fast-import-of-pillow-images-to-numpy-opencv-arrays/
 				_image.attr("load")();
 				const auto mode = nb::cast<std::string>(_image.attr("mode"));
 				if (mode == "L")
@@ -132,12 +135,14 @@ auto read_barcodes_impl(nb::object _image, const BarcodeFormats* formats, bool t
 					imgfmt = ImageFormat::RGBA;
 				else {
 					// Unsupported mode in ImageFormat. Let's do conversion to L mode with PIL.
+					arrayInterface.reset();
 					_image = _image.attr("convert")("L");
+					arrayInterface = _image.attr("__array_interface__");
 					imgfmt = ImageFormat::Lum;
 				}
 			}
 
-			auto ai = nb::cast<nb::dict>(_image.attr("__array_interface__"));
+			auto ai = nb::cast<nb::dict>(arrayInterface);
 			auto shape = nb::cast<std::vector<size_t>>(ai["shape"]);
 			auto typestr = nb::cast<std::string>(ai["typestr"]);
 
